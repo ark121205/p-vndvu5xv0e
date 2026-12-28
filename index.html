@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>松戸駅周辺コインパーキング</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; background:#f4f6f8; color:#1a1a1a; }
+  header { background:#14532d; color:#fff; padding:14px 16px; }
+  header h1 { margin:0; font-size:19px; }
+  header p { margin:4px 0 0; font-size:12px; opacity:.85; }
+  #map { height:46vh; min-height:300px; width:100%; }
+  .controls { position:sticky; top:0; z-index:1000; background:#fff; padding:10px 12px; border-bottom:1px solid #ddd; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .controls label { font-size:13px; display:flex; align-items:center; gap:4px; background:#eef4ee; padding:6px 10px; border-radius:999px; }
+  .controls select { font-size:14px; padding:6px 8px; border-radius:8px; border:1px solid #bbb; }
+  #count { font-size:12px; color:#555; margin-left:auto; }
+  main { padding:10px 12px 20px; max-width:760px; margin:0 auto; }
+  .card { background:#fff; border:1px solid #e0e0e0; border-radius:12px; padding:12px 14px; margin-bottom:10px; cursor:pointer; }
+  .card:active { background:#f0f7f0; }
+  .card h2 { margin:0 0 6px; font-size:16px; }
+  .badges { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:#e8eef7; color:#1e3a5f; }
+  .badge.cap { background:#e2f2e4; color:#14532d; font-weight:600; }
+  .badge.nocap { background:#fdecec; color:#8a2020; }
+  .rows { font-size:13.5px; line-height:1.65; }
+  .rows b { color:#444; font-weight:600; }
+  footer { padding:16px; font-size:12px; color:#555; line-height:1.7; max-width:760px; margin:0 auto; }
+  .leaflet-popup-content { font-size:13.5px; line-height:1.6; }
+  .leaflet-popup-content h3 { margin:0 0 4px; font-size:15px; }
+  @media (min-width:900px){ #map{height:55vh;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>松戸駅周辺コインパーキング</h1>
+  <p>料金・上限（最大料金）・収容台数の一覧。ピンをタップ、またはカードをタップすると地図がその場所に移動します。</p>
+</header>
+<div id="map"></div>
+<div class="controls">
+  <label><input type="checkbox" id="f-cap"> 上限ありのみ</label>
+  <label><input type="checkbox" id="f-walk"> 徒歩5分以内</label>
+  <select id="sort" aria-label="並び替え">
+    <option value="walk">徒歩が近い順</option>
+    <option value="cap">上限が安い順</option>
+    <option value="capacity">台数が多い順</option>
+  </select>
+  <span id="count"></span>
+</div>
+<main id="list"></main>
+<footer>
+  料金は2026年12月調査時点。現地看板で確認してください。<br>
+  出典：駐車場情報ドットコム「松戸駅の駐車場」まとめ、NAVITIME駐車場情報、三井のリパーク公式サイト、Parky ほか。<br>
+  徒歩分数は松戸駅からの目安です。上限の条件（時間帯・入庫時刻など）は各駐車場の表示をご確認ください。
+</footer>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const STATION = { name:"松戸駅", lat:35.7844022, lng:139.9007219 };
+const PARKINGS = [
+ {name:"松戸駅西口地下駐車場",walk:1,price:"30分200円",cap:"上限2,000円（8〜23時）・夜間22:30〜8:30 1,000円",capValue:2000,hasCap:true,capacity:134,capacityText:"134台",address:"千葉県松戸市本町24-3",lat:35.7847217,lng:139.9003025},
+ {name:"NPC24H松戸駅前第1パーキング",walk:2,price:"15分220円",cap:"24時間最大1,500円",capValue:1500,hasCap:true,capacity:18,capacityText:"18台",address:"千葉県松戸市本町21-14",lat:35.785955,lng:139.9005108},
+ {name:"三井のリパーク 松戸駅西口第5",walk:2,price:"10分200円",cap:"入庫後6時間最大1,500円",capValue:1500,hasCap:true,capacity:6,capacityText:"6台",address:"千葉県松戸市本町19-1",lat:35.7857106,lng:139.8997608},
+ {name:"パークイット松戸駅東口",walk:3,price:"8〜24時 15分200円／24〜8時 60分100円",cap:"当日最大1,600円（24時まで）",capValue:1600,hasCap:true,capacity:11,capacityText:"11台",address:"千葉県松戸市松戸1243",lat:35.7833828,lng:139.9013553},
+ {name:"NPC24Hクイックパーキング松戸駅前",walk:3,price:"初回60分300円・以降20分100円",cap:"24時間最大 平日1,200円／土日祝1,000円",capValue:1000,hasCap:true,capacity:144,capacityText:"144台",address:"千葉県松戸市松戸1238",lat:35.7833189,lng:139.9011247},
+ {name:"パラカ 松戸市本町第2",walk:3,price:"15分200円",cap:"3時間最大700円・22〜8時最大600円",capValue:700,hasCap:true,capacity:2,capacityText:"2台",address:"千葉県松戸市本町19-4",lat:35.7854078,lng:139.8994803},
+ {name:"ユアサ24H駐車場",walk:4,price:"20分100円",cap:"12時間最大1,200円",capValue:1200,hasCap:true,capacity:196,capacityText:"最大196台",address:"千葉県松戸市松戸1163",lat:35.7850133,lng:139.9019219},
+ {name:"NPC24H松戸第5パーキング",walk:4,price:"8〜24時 25分220円",cap:"12時間最大1,700円",capValue:1700,hasCap:true,capacity:9,capacityText:"9台",address:"千葉県松戸市松戸1164-3",lat:35.7848078,lng:139.9021747},
+ {name:"GSパーク 松戸駅東口駐車場",walk:2,price:"20分200円",cap:"24時間最大1,600円・22〜8時最大500円",capValue:1600,hasCap:true,capacity:16,capacityText:"16台",address:"千葉県松戸市松戸1162-1",lat:35.7850522,lng:139.9013858},
+ {name:"松戸パーキング（本町）",walk:2,price:"8〜24時 30分200円／0〜8時 60分100円",cap:"24時間最大2,000円",capValue:2000,hasCap:true,capacity:null,capacityText:"台数不明",address:"千葉県松戸市本町20-9",lat:35.7855217,lng:139.9001692},
+ {name:"三井のリパーク ライオンズステーションタワー松戸",walk:5,price:"8〜22時 20分200円",cap:"12時間最大1,300円",capValue:1300,hasCap:true,capacity:50,capacityText:"50台",address:"千葉県松戸市松戸1139-2",lat:35.7829578,lng:139.9020081},
+ {name:"三井のリパーク 松戸駅東口第8",walk:5,price:"20分200円",cap:"18〜8時最大800円（昼間の上限なし）",capValue:800,hasCap:true,capacity:3,capacityText:"3台",address:"千葉県松戸市根本472",lat:35.7851244,lng:139.9022025},
+ {name:"大栄パーク松戸第7",walk:7,price:"8〜24時 20分100円",cap:"24時間最大800円",capValue:800,hasCap:true,capacity:5,capacityText:"5台",address:"千葉県松戸市根本13-5付近",lat:35.7882789,lng:139.9006131},
+ {name:"エイブルパーキング 松戸市松戸",walk:8,price:"8〜20時 40分200円／20〜8時 60分100円",cap:"24時間最大600円・夜間（20〜8時）最大500円",capValue:600,hasCap:true,capacity:27,capacityText:"27台",address:"千葉県松戸市松戸1446",lat:35.7812078,lng:139.8978303},
+ {name:"NPC24H松戸西口パーキング",walk:3,price:"8〜24時 30分200円／0〜8時 60分100円",cap:"24時間最大900円（9時まで入庫）／1,600円（9時以降入庫）",capValue:900,hasCap:true,capacity:149,capacityText:"149台",address:"千葉県松戸市本町19-14",lat:35.7855994,lng:139.8997358},
+ {name:"東洋カーマックス 松戸駅前駐車場",walk:3,price:"15分100円",cap:"上限なし",capValue:null,hasCap:false,capacity:4,capacityText:"4台",address:"千葉県松戸市松戸1240-3",lat:35.7830189,lng:139.9015858},
+ {name:"三井のリパーク 松戸駅東口第11",walk:3,price:"10分200円",cap:"上限なし",capValue:null,hasCap:false,capacity:4,capacityText:"4台",address:"千葉県松戸市松戸1176",lat:35.7843133,lng:139.9015858},
+ {name:"三井のリパーク 松戸駅東口第14",walk:3,price:"8〜24時 20分200円／0〜8時 60分100円",cap:"上限なし",capValue:null,hasCap:false,capacity:2,capacityText:"2台",address:"千葉県松戸市松戸1242",lat:35.7830606,lng:139.9012469},
+ {name:"松戸駅西口サントロペ駐車場",walk:3,price:"初め1時間440円・以降30分220円（8:30〜23:30）",cap:"上限なし",capValue:null,hasCap:false,capacity:100,capacityText:"100台",address:"千葉県松戸市松戸1287-1",lat:35.7834189,lng:139.8995442},
+ {name:"松戸パーキング（松戸1239-1）",walk:4,price:"8〜24時 15分200円／0〜8時 60分100円",cap:"上限なし",capValue:null,hasCap:false,capacity:6,capacityText:"6台",address:"千葉県松戸市松戸1239-1",lat:35.7831661,lng:139.9015025},
+ {name:"三井のリパーク 松戸駅東口第13",walk:4,price:"8〜24時 15分200円／0〜8時 60分100円",cap:"上限なし",capValue:null,hasCap:false,capacity:6,capacityText:"6台",address:"千葉県松戸市松戸1294",lat:35.7826328,lng:139.9012636},
+ {name:"ナビパーク 松戸第2",walk:5,price:"8〜24時 20分300円／24〜8時 60分100円",cap:"上限なし（夜間最大300円の情報あり）",capValue:null,hasCap:false,capacity:9,capacityText:"9台",address:"千葉県松戸市松戸1295-1",lat:35.7826244,lng:139.9014081},
+ {name:"松戸市役所駐車場",walk:8,price:"開庁日8〜18時 最初の1時間無料・以降20分100円",cap:"上限なし（市役所用務中は無料）",capValue:null,hasCap:false,capacity:null,capacityText:"台数不明",address:"千葉県松戸市根本387-5（松戸市役所）",lat:35.787615,lng:139.9032325}
+];
+
+const map = L.map('map').setView([STATION.lat, STATION.lng], 16);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const stationIcon = L.divIcon({ className:'', html:'<div style="background:#b91c1c;color:#fff;font-size:11px;font-weight:700;padding:3px 7px;border-radius:999px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap;">松戸駅</div>', iconSize:null, iconAnchor:[26,12] });
+L.marker([STATION.lat, STATION.lng], {icon: stationIcon}).addTo(map).bindPopup('<h3>松戸駅</h3>');
+
+function popupHtml(p){
+  return '<h3>'+p.name+'</h3>'
+    + '徒歩'+p.walk+'分／'+p.capacityText+'<br>'
+    + '<b>料金</b> '+p.price+'<br>'
+    + '<b>上限</b> '+p.cap+'<br>'
+    + '<span style="color:#666">'+p.address+'</span>';
+}
+
+const markers = PARKINGS.map(p => {
+  const m = L.marker([p.lat, p.lng]).bindPopup(popupHtml(p));
+  m._parking = p;
+  return m;
+});
+
+const listEl = document.getElementById('list');
+const countEl = document.getElementById('count');
+
+function currentList(){
+  const capOnly = document.getElementById('f-cap').checked;
+  const walk5 = document.getElementById('f-walk').checked;
+  const sort = document.getElementById('sort').value;
+  let items = PARKINGS.filter(p => (!capOnly || p.hasCap) && (!walk5 || p.walk <= 5));
+  items = items.slice();
+  if (sort === 'walk') items.sort((a,b)=> a.walk-b.walk || a.name.localeCompare(b.name,'ja'));
+  if (sort === 'cap') items.sort((a,b)=> (a.capValue==null?Infinity:a.capValue) - (b.capValue==null?Infinity:b.capValue) || a.walk-b.walk);
+  if (sort === 'capacity') items.sort((a,b)=> (b.capacity==null?-1:b.capacity) - (a.capacity==null?-1:a.capacity) || a.walk-b.walk);
+  return items;
+}
+
+function render(){
+  const items = currentList();
+  const visible = new Set(items);
+  markers.forEach(m => {
+    const show = visible.has(m._parking);
+    if (show && !map.hasLayer(m)) m.addTo(map);
+    if (!show && map.hasLayer(m)) map.removeLayer(m);
+  });
+  countEl.textContent = items.length + '件';
+  listEl.innerHTML = items.map(p => {
+    const idx = PARKINGS.indexOf(p);
+    return '<article class="card" data-idx="'+idx+'">'
+      + '<h2>'+p.name+'</h2>'
+      + '<div class="badges"><span class="badge">徒歩'+p.walk+'分</span>'
+      + '<span class="badge">'+p.capacityText+'</span>'
+      + (p.hasCap ? '<span class="badge cap">上限あり</span>' : '<span class="badge nocap">上限なし</span>')
+      + '</div>'
+      + '<div class="rows"><b>料金</b> '+p.price+'<br><b>上限</b> '+p.cap+'<br><span style="color:#666">'+p.address+'</span></div>'
+      + '</article>';
+  }).join('') || '<p>条件に合う駐車場がありません。</p>';
+  listEl.querySelectorAll('.card').forEach(card => {
+    card.addEventListener('click', () => {
+      const i = Number(card.dataset.idx);
+      const p = PARKINGS[i];
+      map.flyTo([p.lat, p.lng], 17);
+      markers[i].openPopup();
+      document.getElementById('map').scrollIntoView({behavior:'smooth'});
+    });
+  });
+}
+
+['f-cap','f-walk','sort'].forEach(id => document.getElementById(id).addEventListener('change', render));
+render();
+</script>
+</body>
+</html>
